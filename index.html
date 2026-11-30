@@ -63,7 +63,7 @@ const eur=n=>(n<0?"−":"")+Math.abs(n).toLocaleString("it-IT",{minimumFractionD
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const fd=ts=>new Date(ts).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 const A={bank:"Conto bancario",cash:"Contanti",sat:"Satispay",nexi:"Carta Nexi",pig:"Salvadanaio"};
-const M=[["cash","Contanti"],["sat","Satispay"],["bancomat","Bancomat"],["bonifico","Bonifico"],["card","Carta di credito"]];
+const M=[["cash","Contanti"],["sat","Satispay"],["bancomat","Bancomat"],["bonifico","Bonifico"],["banca","Banca"],["card","Carta di credito"]];
 const D=[["bank","Conto"],["cash","Contanti"],["sat","Satispay"]];
 const D2=D.concat([["pig","Salvadanaio"]]);const ML=Object.fromEntries(M),DL=Object.fromEntries(D2);
 const K0="conti_u_";let S,P="imp",sh=null,G={k:"tot",r:365},mem={},U=null,TOK=null,TEXP=0,tc=null,st="off",busy=0,dirty=0,syncT=null;
@@ -95,7 +95,7 @@ function rowOf(t){
  if(t.k=="exp")return[t.desc||t.cat,`${t.cat||""}, ${ML[t.m]}`,-t.a];
  if(t.k=="inc")return[t.desc||t.cat,`${t.cat||"Entrata"}, su ${DL[t.to]}`,t.a];
  if(t.k=="mov")return[t.desc||"Spostamento",`${DL[t.from]} verso ${DL[t.to]}`,0,t.a];
- if(t.k=="adj")return["Rettifica manuale",A[t.acct],t.a];
+ if(t.k=="adj")return[t.desc||"Rettifica manuale",A[t.acct],t.a];
  return["Addebito carta Nexi",`Incluse commissioni di ${eur(t.fee||0)}`,-(t.a+(t.fee||0))]}
 function pAtt(){
  let h=`<div class="three"><button data-a="open" data-v="exp">Spesa</button><button data-a="open" data-v="inc">Entrata</button><button class="wide" data-a="open" data-v="mov">Spostamento tra conti</button></div>`;
@@ -148,15 +148,15 @@ function sheet(){const s=sh,el=$("#sh");if(!s){el.innerHTML="";document.body.sty
  el.innerHTML=h+`</div>`}
 function openNew(k){sh={k,amt:"",m:S.lm||"bancomat",to:k=="mov"?"cash":"bank",from:"bank",cat:k=="exp"?(S.lc||S.cats[0]):S.inc[0],desc:""};sheet()}
 function sv(){const s=sh,a=r(num());
- if(s.k=="pen"){if(!s.amt){sh=null;return render()}const d=r(a-bal()[s.acct]);if(d)S.tx.push({id:uid(),ts:Date.now(),k:"adj",acct:s.acct,a:d,m:Date.now()})}
+ if(s.k=="pen"){if(!s.amt){sh=null;return render()}const d=r(a-bal()[s.acct]);if(d)S.tx.push({id:uid(),ts:Date.now(),k:"adj",acct:s.acct,a:d,u:Date.now()})}
  else{if(!(a>0)){s.err="Inserisci un importo";return sheet()}
   if(s.k=="mov"&&s.from==s.to){s.err="Scegli due posti diversi";return sheet()}
-  const t={id:s.id||uid(),ts:s.ts||Date.now(),k:s.k,a,desc:s.desc||"",m:Date.now()};
+  const t={id:s.id||uid(),ts:s.ts||Date.now(),k:s.k,a,desc:s.desc||"",u:Date.now()};
   if(s.k=="exp"){t.m=s.m;t.cat=s.cat;S.lm=s.m;S.lc=s.cat}
   if(s.k=="inc"){t.to=s.to;t.cat=s.cat}
   if(s.k=="mov"){t.from=s.from;t.to=s.to}
-  if(s.rid){t.rid=s.rid;const q=S.rec.find(x=>x.id==s.rid);if(q){q.a=a;q.m=Date.now()}}
-  if(s.mkrec&&!s.id){const id=uid();S.rec.push({id,name:t.desc||t.cat||"Voce",a,day:new Date().getDate(),k:s.k,m:t.m,to:t.to,cat:t.cat,m:Date.now()});t.rid=id}
+  if(s.rid){t.rid=s.rid;const q=S.rec.find(x=>x.id==s.rid);if(q){q.a=a;q.u=Date.now()}}
+  if(s.mkrec&&!s.id){const id=uid();S.rec.push({id,name:t.desc||t.cat||"Voce",a,day:new Date().getDate(),k:s.k,m:t.m,to:t.to,cat:t.cat,u:Date.now()});t.rid=id}
   S.tx=S.tx.filter(x=>x.id!=t.id);S.tx.push(t)}
  sh=null;save();render()}
 const msg=t=>{const e=$("#msg");if(e)e.textContent=t};
@@ -180,7 +180,7 @@ async function onTok(r){asking=0;
  }catch(e){loginMsg("Non riesco a leggere l’account Google.");return}
  render();sync()}
 function merge(L,R){const dl={...(R.dl||{}),...(L.dl||{})};for(const k in (R.dl||{}))dl[k]=Math.max(R.dl[k],(L.dl||{})[k]||0);
- const pick=(a,b)=>{const m={};[...(b||[]),...(a||[])].forEach(t=>{const x=m[t.id];if(!x||(t.m||0)>=(x.m||0))m[t.id]=t});return Object.values(m).filter(t=>!(dl[t.id]>=(t.m||0)))};
+ const pick=(a,b)=>{const m={};[...(b||[]),...(a||[])].forEach(t=>{const x=m[t.id];if(!x||(t.u||0)>=(x.u||0))m[t.id]=t});return Object.values(m).filter(t=>!(dl[t.id]>=(t.u||0)))};
  const base=(L.v||0)>=(R.v||0)?L:R;return{...base,tx:pick(L.tx,R.tx),rec:pick(L.rec,R.rec),dl,v:Math.max(L.v||0,R.v||0)}}
 const dv=(u,o={})=>fetch(u,{...o,headers:{Authorization:"Bearer "+TOK,...(o.headers||{})}});
 async function sync(manual){
@@ -232,7 +232,7 @@ const act={
  close:()=>{sh=null;sheet()},
  pen:d=>{sh={k:"pen",acct:d.v,amt:""};sheet()},
  card:()=>{sh={k:"card"};sheet()},
- cardok:()=>{S.tx.push({id:uid(),ts:Date.now(),k:"card",a:bal().nexi,fee:S.fee,ym:ymNow(),m:Date.now()});sh=null;save();render()},
+ cardok:()=>{S.tx.push({id:uid(),ts:Date.now(),k:"card",a:bal().nexi,fee:S.fee,ym:ymNow(),u:Date.now()});sh=null;save();render()},
  cardlater:()=>{S.dismiss[ymNow()]=1;sh=null;save();render()},
  recreg:d=>{const q=S.rec.find(x=>x.id==d.v);if(!q)return;sh={k:q.k||"exp",amt:q.a?String(q.a).replace(".",","):"",m:q.m||S.lm||"bancomat",to:q.to||"bank",from:"bank",cat:q.cat,desc:q.name,rid:q.id};sheet()},
  recdel:d=>{S.dl[d.v]=Date.now();S.rec=S.rec.filter(x=>x.id!=d.v);save();render()},
@@ -246,7 +246,7 @@ const act={
  sync:()=>sync(1),
  signin:()=>askTok("select_account"),
  logout:()=>{if(dirty&&!sh.lo){sh.lo=1;return sheet()}try{localStorage.removeItem(kk());localStorage.removeItem(kk()+"_d");localStorage.removeItem("conti_last")}catch(e){}delete mem[kk()];U=null;TOK=null;S=null;sh=null;st="off";render()},
- imp:()=>{try{const o=JSON.parse($("#bk").value);if(!Array.isArray(o.tx))throw 0;S=Object.assign(def(),o);save();render();msg("Backup importato.")}catch(e){msg("Backup non valido: incolla il testo completo o scegli il file.")}}
+ imp:()=>{try{const o=JSON.parse($("#bk").value);if(!Array.isArray(o.tx))throw 0;const n=Date.now(),dl={...S.dl},keep=new Set([...o.tx,...(o.rec||[])].map(x=>x.id));[...S.tx,...S.rec].forEach(x=>{if(!keep.has(x.id))dl[x.id]=n});S=Object.assign(def(),o,{dl});save();render();msg("Backup importato.")}catch(e){msg("Backup non valido: incolla il testo completo o scegli il file.")}}
 };
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const f=act[b.dataset.a];if(f)f(b.dataset);if(U&&dirty&&!asking&&["sv","cardok","del","recdel","addnw"].includes(b.dataset.a)&&needTok()&&navigator.onLine)askTok("")});
 document.addEventListener("keydown",e=>{if(e.key=="Enter"&&e.target.matches("[data-a=edit]"))act.edit(e.target.dataset)});
