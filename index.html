@@ -82,6 +82,13 @@ function eff(t){const e={bank:0,cash:0,sat:0,nexi:0,pig:0},a=t.a;
 function bal(){const b={bank:0,cash:0,sat:0,nexi:0,pig:0};S.tx.forEach(t=>{const e=eff(t);for(const k in b)b[k]+=e[k]});for(const k in b)b[k]=r(b[k]);return b}
 const ymNow=()=>{const d=new Date();return d.getFullYear()*100+d.getMonth()+1};
 const inMonth=ts=>{const d=new Date(ts);return d.getFullYear()*100+d.getMonth()+1==ymNow()};
+const p2=n=>String(n).padStart(2,"0"),ymd=ts=>{const d=new Date(ts);return d.getFullYear()+"-"+p2(d.getMonth()+1)+"-"+p2(d.getDate())};
+const dts=(dt,old)=>{if(!dt)return old||Date.now();if(old&&ymd(old)==dt)return old;if(dt==ymd(Date.now()))return Date.now();const[y,m,d]=dt.split("-").map(Number);return new Date(y,m-1,d,12,0,0).getTime()};
+const eod=dt=>{const[y,m,d]=dt.split("-").map(Number);return new Date(y,m-1,d,23,59,59,999).getTime()};
+const fb=()=>S.feeB==null?1.5:S.feeB,pf=v=>r(parseFloat(String(v).replace(",","."))||0),cm=n=>r(n).toFixed(2).replace(".",",");
+const cardDue=cut=>r(S.tx.filter(t=>t.k=="exp"&&t.m=="card"&&t.ts<=cut).reduce((a,t)=>a+t.a,0)-S.tx.filter(t=>t.k=="card").reduce((a,t)=>a+t.a,0));
+const cutDef=()=>{const n=new Date();return ymd(new Date(n.getFullYear(),n.getMonth(),1).getTime()-1)};
+let showAll=0;
 function render(){if(!U)return login();applyTheme();
  $("#tabs").innerHTML=[["imp","Importi"],["att","Attività"],["gra","Grafici"]].map(([k,l])=>`<button class="${P==k?"on":""}" data-a="tab" data-v="${k}">${l}</button>`).join("");
  $("#m").innerHTML=banner()+(P=="imp"?pImp():P=="att"?pAtt():pGra());stat();sheet()}
@@ -89,7 +96,6 @@ function pImp(){const b=bal(),tot=r(b.bank+b.cash+b.sat-b.nexi);
  let h=`<div class="card"><div class="lab">Totale disponibile</div><div class="big">${eur(tot)}</div><div class="mut">Conto, contanti e Satispay, meno la carta da addebitare</div><div class="mut">Con il salvadanaio: <b>${eur(r(tot+b.pig))}</b></div></div>`;
  [["bank","Conto bancario"],["cash","Contanti"],["sat","Satispay"],["nexi","Carta Nexi, da addebitare"],["pig","Salvadanaio, fuori dal totale"]].forEach(([k,l])=>{
   h+=`<div class="card row"><div><div class="lab">${l}</div><div class="amt ${b[k]<0&&k!="nexi"?"neg":""}">${eur(b[k])}</div></div><button class="pen" data-a="pen" data-v="${k}" aria-label="Modifica ${l}">✎</button></div>`});
- if(b.nexi>0)h+=`<button class="btn" data-a="card">Addebita la carta sul conto</button>`;
  return h}
 function rowOf(t){
  if(t.k=="exp")return[t.desc||t.cat,`${t.cat||""}, ${ML[t.m]}`,-t.a];
@@ -98,16 +104,18 @@ function rowOf(t){
  if(t.k=="adj")return[t.desc||"Rettifica manuale",A[t.acct],t.a];
  return["Addebito carta Nexi",`Incluse commissioni di ${eur(t.fee||0)}`,-(t.a+(t.fee||0))]}
 function pAtt(){
- let h=`<div class="three"><button data-a="open" data-v="exp">Spesa</button><button data-a="open" data-v="inc">Entrata</button><button class="wide" data-a="open" data-v="mov">Spostamento tra conti</button></div>`;
+ let h=`<div class="three"><button data-a="open" data-v="exp">Spesa</button><button data-a="open" data-v="inc">Entrata</button><button class="wide" data-a="open" data-v="mov">Spostamento tra conti</button><button class="wide" data-a="card">Addebita la carta Nexi sul conto</button></div>`;
  h+=`<h2>Ricorrenze</h2>`;
  if(!S.rec.length)h+=`<div class="mut">Nessuna ricorrenza. Quando registri una voce puoi salvarla come ricorrente.</div>`;
  S.rec.slice().sort((a,b)=>a.day-b.day).forEach(q=>{
   const done=S.tx.some(t=>t.rid==q.id&&inMonth(t.ts)),late=!done&&new Date().getDate()>=q.day;
   h+=`<div class="card row"><div><b>${esc(q.name)}</b><div class="mut">${q.a?eur(q.a)+", ":""}giorno ${q.day}. ${done?"Registrata questo mese":late?"Da registrare":"In arrivo"}</div></div><div><button class="sm" data-a="recreg" data-v="${q.id}">${done?"Di nuovo":"Registra"}</button><button class="x" data-a="recdel" data-v="${q.id}" aria-label="Elimina ricorrenza">×</button></div></div>`});
- h+=`<h2>Ultimi movimenti</h2>`;
- const L=S.tx.slice().sort((a,b)=>b.ts-a.ts).slice(0,40);
- if(!L.length)h+=`<div class="mut">Ancora nessun movimento. Tocca Spesa o Entrata per iniziare.</div>`;
- L.forEach(t=>{const[ti,su,v,mv]=rowOf(t);h+=`<div class="card row" data-a="edit" data-v="${t.id}" role="button" tabindex="0"><div><b>${esc(ti)}</b><div class="mut">${esc(su)}, ${fd(t.ts)}</div></div><div class="${mv!=null?"":v<0?"neg":"pos"}"><b>${mv!=null?eur(mv):(v>0?"+":"")+eur(v)}</b></div></div>`});
+ h+=`<h2>Movimenti</h2>`;
+ const lim=new Date();lim.setMonth(lim.getMonth()-3);
+ const all=S.tx.slice().sort((a,b)=>b.ts-a.ts),L=showAll?all:all.filter(t=>t.ts>=lim.getTime());let mo="";
+ if(!all.length)h+=`<div class="mut">Ancora nessun movimento. Tocca Spesa o Entrata per iniziare.</div>`;
+ L.forEach(t=>{const nm=new Date(t.ts).toLocaleDateString("it-IT",{month:"long",year:"numeric"});if(nm!=mo){mo=nm;h+=`<div class="lbl" style="margin:14px 0 4px;text-transform:capitalize">${nm}</div>`}const[ti,su,v,mv]=rowOf(t);h+=`<div class="card row" data-a="edit" data-v="${t.id}" role="button" tabindex="0"><div><b>${esc(ti)}</b><div class="mut">${esc(su)}, ${fd(t.ts)}</div></div><div class="${mv!=null?"":v<0?"neg":"pos"}"><b>${mv!=null?eur(mv):(v>0?"+":"")+eur(v)}</b></div></div>`});
+ if(all.length>L.length||showAll)h+=`<button class="btn" data-a="all">${showAll?"Mostra solo gli ultimi 3 mesi":"Mostra tutti i movimenti ("+all.length+")"}</button>`;
  return h}
 function ser(key,days){const tx=S.tx.slice().sort((x,y)=>x.ts-y.ts),out=[],n=new Date(),e0=new Date(n.getFullYear(),n.getMonth(),n.getDate()+1).getTime();let i=0;const c={bank:0,cash:0,sat:0,nexi:0,pig:0};
  for(let d=days-1;d>=0;d--){const end=e0-d*864e5;while(i<tx.length&&tx[i].ts<end){const e=eff(tx[i]);for(const k in e)c[k]+=e[k];i++}out.push([end-864e5,r(key=="tot"?c.bank+c.cash+c.sat-c.nexi:c[key])])}
@@ -129,35 +137,37 @@ function sheet(){const s=sh,el=$("#sh");if(!s){el.innerHTML="";document.body.sty
  document.body.style.overflow="hidden";
  const T={exp:"Spesa",inc:"Entrata",mov:"Spostamento",pen:"Modifica "+(A[s.acct]||""),card:"Addebito carta Nexi",view:"Movimento",set:"Impostazioni"}[s.k];
  let h=`<div class="ov" data-a="close"></div><div class="sheet"><div class="sh-h"><b>${T}</b><button class="x" data-a="close" aria-label="Chiudi">×</button></div>`;
- if(s.k=="card"){const b=bal();h+=`<p>Speso con la carta: <b>${eur(b.nexi)}</b><br>Commissioni di gestione: <b>${eur(S.fee)}</b><br>Totale che esce dal conto il giorno ${S.cardDay}: <b>${eur(r(b.nexi+S.fee))}</b></p><button class="btn pri" data-a="cardok">Autorizza addebito</button><button class="btn" data-a="cardlater">Più tardi</button>`}
+ if(s.k=="card"){const cut=s.cut||cutDef(),dd=s.dd||ymd(Date.now()),fe=s.cfee!=null?s.cfee:cm(S.fee),due=cardDue(eod(cut));
+  h+=`<div class="lbl">Acquisti con la carta fino al</div><input type="date" id="cc" value="${cut}"><div class="lbl">Data dell’addebito sul conto</div><input type="date" id="ck" value="${dd}"><div class="lbl">Commissioni di gestione (€)</div><input id="cf2" inputmode="decimal" value="${esc(fe)}"><p>Acquisti da addebitare: <b>${eur(due)}</b><br>Totale che esce dal conto: <b>${eur(r(due+pf(fe)))}</b></p>${s.err?`<div class="err">${s.err}</div>`:""}<button class="btn pri" data-a="cardok">Autorizza addebito</button><button class="btn" data-a="cardlater">Più tardi</button>`}
  else if(s.k=="set")h+=setH();
  else if(s.k=="view"){const t=S.tx.find(x=>x.id==s.id),[ti,su,v]=rowOf(t);h+=`<p><b>${esc(ti)}</b><br>${esc(su)}<br>${fd(t.ts)}<br><b>${eur(v)}</b></p><button class="btn dng" data-a="del">${s.d2?"Conferma eliminazione":"Elimina"}</button>`}
  else{
   if(s.k=="pen")h+=`<div class="mut">Saldo attuale ${eur(bal()[s.acct])}. Scrivi il nuovo importo: la differenza resta come rettifica manuale.</div>`;
   h+=`<div class="amtd">${s.amt?esc(s.amt):"0"} €</div>`;
-  if(s.k=="exp")h+=`<div class="lbl">Con cosa</div>`+chips(M,s.m,"setm")+`<div class="lbl">Categoria</div><select id="cat">${opts(S.cats,s.cat)}</select>`;
+  if(s.k=="exp")h+=`<div class="lbl">Con cosa</div>`+chips(M,s.m,"setm")+`<div class="lbl">Categoria</div><select id="cat">${opts(S.cats,s.cat)}</select>`+(s.m=="bonifico"&&!s.id?`<div class="lbl">Commissione bonifico (€)</div><input id="bf" inputmode="decimal" value="${esc(s.bf!=null?s.bf:cm(fb()))}">`:"");
   if(s.k=="inc")h+=`<div class="lbl">Dove arriva</div>`+chips(D,s.to,"setto")+`<div class="lbl">Tipo di entrata</div><select id="cat">${opts(S.inc,s.cat)}</select>`;
   if(s.k=="mov")h+=`<div class="lbl">Da</div>`+chips(D2,s.from,"setfrom")+`<div class="lbl">A</div>`+chips(D2,s.to,"setto");
   if(s.nw)h+=`<div class="row" style="margin-top:8px"><input id="nw" placeholder="Nome nuovo" maxlength="30"><button class="sm" data-a="addnw">Aggiungi</button></div>`;
-  if(s.k!="pen")h+=`<div class="lbl">Descrizione</div><input id="ds" maxlength="40" value="${esc(s.desc||"")}" placeholder="Breve descrizione">`;
+  if(s.k=="exp"||s.k=="inc"||s.k=="mov")h+=`<div class="lbl">Data</div><input type="date" id="dt" value="${esc(s.dt||ymd(s.ts||Date.now()))}">`;
+  h+=`<div class="lbl">${s.k=="pen"?"Nota (facoltativa)":"Descrizione"}</div><input id="ds" maxlength="40" value="${esc(s.desc||"")}" placeholder="${s.k=="pen"?"Es. spese in contanti non registrate":"Breve descrizione"}">`;
   if((s.k=="exp"||s.k=="inc")&&!s.id&&!s.rid)h+=`<div class="chips" style="margin-top:10px"><button class="chip ${s.mkrec?"on":""}" data-a="mk">Ricorrente ogni mese</button></div>`;
-  h+=`<div class="kp">${"123456789".split("").map(n=>`<button data-a="key" data-v="${n}">${n}</button>`).join("")}<button data-a="key" data-v="${s.k=="pen"?"±":","}">${s.k=="pen"?"±":","}</button><button data-a="key" data-v="0">0</button><button data-a="key" data-v="⌫" aria-label="Cancella">⌫</button></div>`;
+  h+=`<div class="kp">${"123456789".split("").map(n=>`<button data-a="key" data-v="${n}">${n}</button>`).join("")}<button data-a="key" data-v=",">,</button><button data-a="key" data-v="0">0</button><button data-a="key" data-v="⌫" aria-label="Cancella">⌫</button></div>`+(s.k=="pen"?`<div class="chips"><button class="chip" data-a="key" data-v="±">± Cambia segno</button></div>`:"");
   if(s.err)h+=`<div class="err">${s.err}</div>`;
   h+=`<button class="btn pri" data-a="sv">Salva</button>`;
   if(s.id)h+=`<button class="btn dng" data-a="del">${s.d2?"Conferma eliminazione":"Elimina"}</button>`}
  el.innerHTML=h+`</div>`}
-function openNew(k){sh={k,amt:"",m:S.lm||"bancomat",to:k=="mov"?"cash":"bank",from:"bank",cat:k=="exp"?(S.lc||S.cats[0]):S.inc[0],desc:""};sheet()}
+function openNew(k){sh={k,amt:"",m:S.lm||"bancomat",to:k=="mov"?"cash":"bank",from:"bank",cat:k=="exp"?(S.lc||S.cats[0]):S.inc[0],desc:"",dt:ymd(Date.now())};sheet()}
 function sv(){const s=sh,a=r(num());
- if(s.k=="pen"){if(!s.amt){sh=null;return render()}const d=r(a-bal()[s.acct]);if(d)S.tx.push({id:uid(),ts:Date.now(),k:"adj",acct:s.acct,a:d,u:Date.now()})}
+ if(s.k=="pen"){if(!s.amt){sh=null;return render()}const d=r(a-bal()[s.acct]);if(d)S.tx.push({id:uid(),ts:Date.now(),k:"adj",acct:s.acct,a:d,desc:"Rettifica manuale"+(s.desc?": "+s.desc:""),u:Date.now()})}
  else{if(!(a>0)){s.err="Inserisci un importo";return sheet()}
   if(s.k=="mov"&&s.from==s.to){s.err="Scegli due posti diversi";return sheet()}
-  const t={id:s.id||uid(),ts:s.ts||Date.now(),k:s.k,a,desc:s.desc||"",u:Date.now()};
+  const t={id:s.id||uid(),ts:dts(s.dt,s.ts),k:s.k,a,desc:s.desc||"",u:Date.now()};
   if(s.k=="exp"){t.m=s.m;t.cat=s.cat;S.lm=s.m;S.lc=s.cat}
   if(s.k=="inc"){t.to=s.to;t.cat=s.cat}
   if(s.k=="mov"){t.from=s.from;t.to=s.to}
   if(s.rid){t.rid=s.rid;const q=S.rec.find(x=>x.id==s.rid);if(q){q.a=a;q.u=Date.now()}}
   if(s.mkrec&&!s.id){const id=uid();S.rec.push({id,name:t.desc||t.cat||"Voce",a,day:new Date().getDate(),k:s.k,m:t.m,to:t.to,cat:t.cat,u:Date.now()});t.rid=id}
-  S.tx=S.tx.filter(x=>x.id!=t.id);S.tx.push(t)}
+  S.tx=S.tx.filter(x=>x.id!=t.id);S.tx.push(t);if(s.k=="exp"&&s.m=="bonifico"&&!s.id){const f=pf(s.bf!=null?s.bf:fb());if(f>0)S.tx.push({id:uid(),ts:t.ts+1,k:"exp",a:f,m:"bonifico",cat:S.cats.includes("Tasse e banca")?"Tasse e banca":S.cats.includes("Altre spese")?"Altre spese":t.cat,desc:"Commissione bonifico",u:Date.now()})}}
  sh=null;save();render()}
 const msg=t=>{const e=$("#msg");if(e)e.textContent=t};
 const CID="980677618839-rub98dvptevnapuh9nu7au1rg8c1hupa.apps.googleusercontent.com",SC="https://www.googleapis.com/auth/drive.file openid email",FN="Conti-dati.json",DR="https://www.googleapis.com/";
@@ -207,6 +217,7 @@ async function sync(manual){
 function listH(k,n,ph){return S[k].map((c,i)=>`<div class="row"><span>${esc(c)}</span><button class="x" data-a="lrm" data-k="${k}" data-v="${i}" aria-label="Elimina ${esc(c)}">×</button></div>`).join("")+`<div class="row" style="margin-top:6px"><input id="${n}" placeholder="${ph}" maxlength="30"><button class="sm" data-a="ladd" data-k="${k}" data-n="${n}">Aggiungi</button></div>`}
 function setH(){return `<h2 style="margin-top:6px">Account Google</h2><div class="card"><b>${esc(U.email)}</b><div class="mut">${STT[st]}. I dati sono nel tuo Drive, nel file “${FN}”.</div><button class="btn" data-a="sync">Sincronizza ora</button>${sh.lo&&dirty?`<div class="err">Ci sono modifiche non ancora su Drive. Premi di nuovo per uscire comunque.</div>`:""}<button class="btn dng" data-a="logout">Esci da questo telefono</button></div>
 <h2>Carta Nexi</h2><div class="card">Addebito il giorno <input id="cd" type="number" min="1" max="28" value="${S.cardDay}"> del mese, commissioni <input id="cf" inputmode="decimal" value="${S.fee.toFixed(2).replace(".",",")}"> €</div>
+<h2>Commissione bonifico</h2><div class="card">Proposta quando registri un bonifico: <input id="cb" inputmode="decimal" style="width:90px;display:inline-block" value="${cm(fb())}"> €</div>
 <h2>Categorie delle spese</h2><div class="card">${listH("cats","nc","Nuova categoria")}</div>
 <h2>Tipi di entrata</h2><div class="card">${listH("inc","ni","Nuovo tipo")}</div>
 <h2>Aspetto</h2><div class="chips">${[["auto","Automatico"],["light","Chiaro"],["dark","Scuro"]].map(([k,l])=>`<button class="chip ${(S.th||"auto")==k?"on":""}" data-a="th" data-v="${k}">${l}</button>`).join("")}</div>
@@ -217,7 +228,7 @@ const act={
  tab:d=>{P=d.v;render();scrollTo(0,0)},
  open:d=>openNew(d.v),
  edit:d=>{const t=S.tx.find(x=>x.id==d.v);if(!t)return;
-  sh=(t.k=="adj"||t.k=="card")?{k:"view",id:t.id}:{k:t.k,id:t.id,ts:t.ts,amt:String(t.a).replace(".",","),m:t.m,to:t.to,from:t.from,cat:t.cat,desc:t.desc,rid:t.rid};sheet()},
+  sh=(t.k=="adj"||t.k=="card")?{k:"view",id:t.id}:{k:t.k,id:t.id,ts:t.ts,amt:String(t.a).replace(".",","),m:t.m,to:t.to,from:t.from,cat:t.cat,desc:t.desc,rid:t.rid,dt:ymd(t.ts)};sheet()},
  key:d=>{let a=sh.amt||"",v=d.v;
   if(v=="⌫")a=a.slice(0,-1);
   else if(v=="±")a=a[0]=="-"?a.slice(1):"-"+a;
@@ -231,10 +242,13 @@ const act={
  del:()=>{if(!sh.d2){sh.d2=1;return sheet()}S.dl[sh.id]=Date.now();S.tx=S.tx.filter(x=>x.id!=sh.id);sh=null;save();render()},
  close:()=>{sh=null;sheet()},
  pen:d=>{sh={k:"pen",acct:d.v,amt:""};sheet()},
- card:()=>{sh={k:"card"};sheet()},
- cardok:()=>{S.tx.push({id:uid(),ts:Date.now(),k:"card",a:bal().nexi,fee:S.fee,ym:ymNow(),u:Date.now()});sh=null;save();render()},
+ card:()=>{sh={k:"card",cut:cutDef(),dd:ymd(Date.now())};sheet()},
+ cardok:()=>{const s=sh,due=cardDue(eod(s.cut||cutDef())),fee=Math.max(0,pf(s.cfee!=null?s.cfee:S.fee));
+  if(!(due>0)){s.err="Non ci sono acquisti da addebitare fino a quella data";return sheet()}
+  const ts=dts(s.dd||ymd(Date.now())),d=new Date(ts);S.tx.push({id:uid(),ts,k:"card",a:due,fee,ym:d.getFullYear()*100+d.getMonth()+1,u:Date.now()});sh=null;save();render()},
+ all:()=>{showAll=!showAll;render()},
  cardlater:()=>{S.dismiss[ymNow()]=1;sh=null;save();render()},
- recreg:d=>{const q=S.rec.find(x=>x.id==d.v);if(!q)return;sh={k:q.k||"exp",amt:q.a?String(q.a).replace(".",","):"",m:q.m||S.lm||"bancomat",to:q.to||"bank",from:"bank",cat:q.cat,desc:q.name,rid:q.id};sheet()},
+ recreg:d=>{const q=S.rec.find(x=>x.id==d.v);if(!q)return;sh={k:q.k||"exp",amt:q.a?String(q.a).replace(".",","):"",m:q.m||S.lm||"bancomat",to:q.to||"bank",from:"bank",cat:q.cat,desc:q.name,rid:q.id,dt:ymd(Date.now())};sheet()},
  recdel:d=>{S.dl[d.v]=Date.now();S.rec=S.rec.filter(x=>x.id!=d.v);save();render()},
  g:d=>{G.k=d.v;G.r=d.v=="tot"?365:91;render()},
  gr:d=>{G.r=+d.v;render()},
@@ -246,12 +260,17 @@ const act={
  sync:()=>sync(1),
  signin:()=>askTok("select_account"),
  logout:()=>{if(dirty&&!sh.lo){sh.lo=1;return sheet()}try{localStorage.removeItem(kk());localStorage.removeItem(kk()+"_d");localStorage.removeItem("conti_last")}catch(e){}delete mem[kk()];U=null;TOK=null;S=null;sh=null;st="off";render()},
- imp:()=>{try{const o=JSON.parse($("#bk").value);if(!Array.isArray(o.tx))throw 0;const n=Date.now(),dl={...S.dl},keep=new Set([...o.tx,...(o.rec||[])].map(x=>x.id));[...S.tx,...S.rec].forEach(x=>{if(!keep.has(x.id))dl[x.id]=n});S=Object.assign(def(),o,{dl});save();render();msg("Backup importato.")}catch(e){msg("Backup non valido: incolla il testo completo o scegli il file.")}}
+ imp:()=>{try{const o=JSON.parse($("#bk").value);if(!Array.isArray(o.tx))throw 0;if(o.mode=="merge"){const have=new Set([...S.tx,...S.rec].map(x=>x.id)),add=o.tx.filter(x=>!have.has(x.id)).map(x=>({...x,u:Date.now()}));S.tx.push(...add);if(add.length)save();render();msg(add.length+" movimenti aggiunti, "+(o.tx.length-add.length)+" già presenti. I dati esistenti non sono stati toccati.");return}const n=Date.now(),dl={...S.dl},keep=new Set([...o.tx,...(o.rec||[])].map(x=>x.id));[...S.tx,...S.rec].forEach(x=>{if(!keep.has(x.id))dl[x.id]=n});S=Object.assign(def(),o,{dl});save();render();msg("Backup importato.")}catch(e){msg("Backup non valido: incolla il testo completo o scegli il file.")}}
 };
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const f=act[b.dataset.a];if(f)f(b.dataset);if(U&&dirty&&!asking&&["sv","cardok","del","recdel","addnw"].includes(b.dataset.a)&&needTok()&&navigator.onLine)askTok("")});
 document.addEventListener("keydown",e=>{if(e.key=="Enter"&&e.target.matches("[data-a=edit]"))act.edit(e.target.dataset)});
-document.addEventListener("input",e=>{if(e.target.id=="ds")sh.desc=e.target.value});
+document.addEventListener("input",e=>{const i=e.target.id;if(i=="ds")sh.desc=e.target.value;if(i=="bf")sh.bf=e.target.value;if(i=="cf2")sh.cfee=e.target.value});
 document.addEventListener("change",e=>{const t=e.target;
+ if(t.id=="dt")sh.dt=t.value;
+ if(t.id=="cc"){sh.cut=t.value;sheet()}
+ if(t.id=="ck")sh.dd=t.value;
+ if(t.id=="cf2"){sh.cfee=t.value;sheet()}
+ if(t.id=="cb"){S.feeB=Math.max(0,pf(t.value));save()}
  if(t.id=="cat"){if(t.value=="__new"){sh.nw=1;sheet()}else sh.cat=t.value}
  if(t.id=="cd"){S.cardDay=Math.min(28,Math.max(1,+t.value||15));save()}
  if(t.id=="cf"){S.fee=Math.max(0,r(parseFloat(t.value.replace(",","."))||0));save()}
@@ -260,5 +279,5 @@ try{const l=JSON.parse(localStorage.getItem("conti_last"));if(l&&l.sub){U=l;load
 render();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&U&&!needTok())sync()});
-(function(){const d=new Date(),y=ymNow();if(S&&d.getDate()>=S.cardDay&&bal().nexi>0&&!S.dismiss[y]&&!S.tx.some(t=>t.k=="card"&&t.ym==y)){sh={k:"card"};sheet()}})();
+(function(){const d=new Date(),y=ymNow();if(S&&d.getDate()>=S.cardDay&&cardDue(eod(cutDef()))>0&&!S.dismiss[y]&&!S.tx.some(t=>t.k=="card"&&t.ym==y)){sh={k:"card",cut:cutDef(),dd:ymd(Date.now())};sheet()}})();
 </script></body></html>
